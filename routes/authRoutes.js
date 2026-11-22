@@ -6,7 +6,8 @@ const {
     registerCustomer,
     registerVendor,
     registerArchitect,
-    login
+    login,
+    changePassword
 } = require('../controllers/authController');
 
 // Import authentication middleware from the correct file
@@ -36,6 +37,9 @@ router.get('/me', authenticateToken, (req, res) => {
         user: req.user
     });
 });
+
+// Change password for authenticated user
+router.put('/change-password', authenticateToken, changePassword);
 
 // Export router
 module.exports = router;

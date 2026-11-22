@@ -322,10 +322,122 @@ const login = async (req, res) => {
     }
 };
 
+// Change password for the currently authenticated user
+const changePassword = async (req, res) => {
+    try {
+        const { currentPassword, newPassword, confirmPassword } = req.body;
+
+        // Validate required fields
+        if (!currentPassword || !newPassword || !confirmPassword) {
+            return res.status(400).json({
+                success: false,
+                message: 'All password fields are required.'
+            });
+        }
+
+        // Validate new password length
+        if (newPassword.length < 8) {
+            return res.status(400).json({
+                success: false,
+                message: 'New password must contain at least 8 characters.'
+            });
+        }
+
+        // Validate password complexity
+        const passwordPattern =
+            /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).+$/;
+
+        if (!passwordPattern.test(newPassword)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Password must contain uppercase, lowercase, a number, and a special character.'
+            });
+        }
+
+        // Check password confirmation
+        if (newPassword !== confirmPassword) {
+            return res.status(400).json({
+                success: false,
+                message: 'New password and confirmation do not match.'
+            });
+        }
+
+        // Prevent reusing the current password
+        if (currentPassword === newPassword) {
+            return res.status(400).json({
+                success: false,
+                message: 'New password must be different from your current password.'
+            });
+        }
+
+        const userID = req.user.userId;
+        const pool = await poolPromise;
+
+        // Retrieve the authenticated user's password hash
+        const result = await pool.request()
+            .input('UserID', sql.Int, userID)
+            .query(`
+                SELECT PasswordHash
+                FROM dbo.Users
+                WHERE UserID = @UserID
+                  AND IsActive = 1;
+            `);
+
+        if (result.recordset.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'Account not found or inactive.'
+            });
+        }
+
+        const storedHash = result.recordset[0].PasswordHash;
+
+        // Verify current password
+        const passwordMatches = await argon2.verify(
+            storedHash,
+            currentPassword
+        );
+
+        if (!passwordMatches) {
+            return res.status(401).json({
+                success: false,
+                message: 'Your current password is incorrect.'
+            });
+        }
+
+        // Hash the new password
+        const newPasswordHash = await argon2.hash(newPassword);
+
+        // Update password in the database
+        await pool.request()
+            .input('UserID', sql.Int, userID)
+            .input('PasswordHash', sql.NVarChar(255), newPasswordHash)
+            .query(`
+                UPDATE dbo.Users
+                SET PasswordHash = @PasswordHash
+                WHERE UserID = @UserID;
+            `);
+
+        return res.status(200).json({
+            success: true,
+            message: 'Password changed successfully.'
+        });
+
+    } catch (error) {
+        console.error('Change password error:', error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Unable to change password. Please try again.'
+        });
+    }
+};
+
 // Export all authentication handlers
 module.exports = {
     registerCustomer: register('Customer'),
     registerVendor: register('Vendor'),
     registerArchitect: register('Architect'),
-    login
+    login,
+    changePassword
 };
