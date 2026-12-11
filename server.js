@@ -19,6 +19,8 @@ const architectRoutes = require('./routes/architectRoutes');
 // Create Express application
 const app = express();
 
+const architectFinishingRoutes = require('./routes/architectFinishingRoutes');
+
 // Apply middleware
 app.use(helmet());
 app.use(cors());
@@ -53,5 +55,7 @@ const startServer = async () => {
 };
 
 app.use('/api/architect', architectRoutes);
+
+app.use('/api/architect', architectFinishingRoutes);
 
 startServer();

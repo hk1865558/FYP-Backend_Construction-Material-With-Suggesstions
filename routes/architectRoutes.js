@@ -20,6 +20,7 @@ const {
     uploadDesignFile,
     saveDesignBOQ,
     getDesignBOQ,
+    calculateDesignBOQ,
     getDesignRoofSlabs,
     saveDesignRoofSlabs,
     downloadDesignFile,
@@ -31,6 +32,28 @@ const {
     deleteDesignOpening,
     synchronizeDesignRooms,
     saveDesignBOQBothFloors,
+
+    // Pillar handlers
+    addDesignPillar,
+    updateDesignPillar,
+    deleteDesignPillar,
+
+    // Beam handlers
+    addDesignBeam,
+    updateDesignBeam,
+    deleteDesignBeam,
+
+    // Staircase handlers
+    addDesignStaircase,
+    updateDesignStaircase,
+    deleteDesignStaircase,
+
+    // Staircase flight handlers
+    addDesignStairFlight,
+    updateDesignStairFlight,
+    deleteDesignStairFlight,
+    saveSharedWallConnection
+    
 } = require('../controllers/architectController');
 
 const {
@@ -111,62 +134,205 @@ const handleDesignUpload = (req, res, next) => {
         next();
     });
 };
+
 const router = express.Router();
 
 // Protect all architect routes
 router.use(authenticateToken, authorizeRoles('Architect'));
 
-// Architect profile
+// ==========================================
+// ARCHITECT PROFILE
+// ==========================================
+
 router.get('/profile', getArchitectProfile);
 router.put('/profile', saveArchitectProfile);
 
-// House designs
+// ==========================================
+// HOUSE DESIGNS
+// ==========================================
+
 router.post('/designs', addHouseDesign);
 router.get('/designs', getArchitectDesigns);
+
+// IMPORTANT: Static route must come before /designs/:designId
+router.put(
+    '/designs/shared-wall-connections',
+    saveSharedWallConnection
+);
+
 router.get('/designs/:designId', getDesignDetails);
 router.put('/designs/:designId', updateHouseDesign);
 router.patch('/designs/:designId/publish', publishHouseDesign);
 router.delete('/designs/:designId', deleteHouseDesign);
 
-// Add floors
+// ==========================================
+// FLOORS
+// ==========================================
+
 router.post('/designs/:designId/floors', addDesignFloor);
 
-// Add rooms
+// ==========================================
+// ROOMS
+// ==========================================
+
 router.post('/designs/floors/:floorId/rooms', addDesignRoom);
 
-// Add walls
+router.put(
+    '/designs/rooms/:roomId',
+    updateDesignRoom
+);
+
+// ==========================================
+// WALLS
+// ==========================================
+
 router.post('/designs/floors/:floorId/walls', addDesignWall);
 
-// Add doors and windows
+router.put(
+    '/designs/walls/:wallId',
+    updateDesignWall
+);
+
+// ==========================================
+// DOORS AND WINDOWS
+// ==========================================
+
 router.post('/designs/walls/:wallId/openings', addDesignOpening);
 
-// Link rooms and walls
+router.put(
+    '/designs/openings/:openingId',
+    updateDesignOpening
+);
+
+router.delete(
+    '/designs/openings/:openingId',
+    deleteDesignOpening
+);
+
+// ==========================================
+// ROOM-WALL RELATIONSHIPS
+// ==========================================
+
 router.post(
     '/designs/rooms/:roomId/walls/:wallId',
     linkRoomWall
 );
 
-// Upload design files
+router.delete(
+    '/designs/rooms/:roomId/walls/:wallId',
+    unlinkRoomWall
+);
+
+// ==========================================
+// PILLARS
+// ==========================================
+
+router.post('/designs/pillars', addDesignPillar);
+
+router.put(
+    '/designs/pillars/:pillarId',
+    updateDesignPillar
+);
+
+router.delete(
+    '/designs/pillars/:pillarId',
+    deleteDesignPillar
+);
+
+// ==========================================
+// BEAMS
+// ==========================================
+
+router.post('/designs/beams', addDesignBeam);
+
+router.put(
+    '/designs/beams/:beamId',
+    updateDesignBeam
+);
+
+router.delete(
+    '/designs/beams/:beamId',
+    deleteDesignBeam
+);
+
+// ==========================================
+// STAIRCASES
+// ==========================================
+
+router.post(
+    '/designs/floors/:floorId/staircases',
+    addDesignStaircase
+);
+
+router.put(
+    '/designs/staircases/:staircaseId',
+    updateDesignStaircase
+);
+
+router.delete(
+    '/designs/staircases/:staircaseId',
+    deleteDesignStaircase
+);
+
+// ==========================================
+// STAIRCASE FLIGHTS
+// ==========================================
+
+router.post(
+    '/designs/staircases/:staircaseId/flights',
+    addDesignStairFlight
+);
+
+router.put(
+    '/designs/stair-flights/:flightId',
+    updateDesignStairFlight
+);
+
+router.delete(
+    '/designs/stair-flights/:flightId',
+    deleteDesignStairFlight
+);
+
+// ==========================================
+// DESIGN FILES
+// ==========================================
+
 router.post(
     '/designs/:designId/files',
     handleDesignUpload,
     uploadDesignFile
 );
 
-// Save BOQ for a specific floor
-// floorNumber: 0 = Ground Floor, 1 = First Floor
-router.put(
-    '/designs/:designId/boq/:floorNumber',
-    saveDesignBOQ
+router.get(
+    '/files/:fileId/download',
+    downloadDesignFile
 );
 
-// Retrieve BOQ for both floors
+// ==========================================
+// PLOT OPTIONS
+// ==========================================
+
+router.get('/plot-options', getPlotOptions);
+
+// ==========================================
+// AUTOMATIC HOUSE CONSTRUCTION BOQ
+// ==========================================
+
+// Retrieve calculated BOQ for both floors
 router.get(
     '/designs/:designId/boq',
     getDesignBOQ
 );
 
-// Roof slab details
+// Automatically calculate and save BOQ for both floors
+router.post(
+    '/designs/:designId/boq/calculate',
+    calculateDesignBOQ
+);
+// ==========================================
+// ROOF SLABS
+// ==========================================
+
 router.get(
     '/designs/:designId/roof-slabs',
     getDesignRoofSlabs
@@ -177,55 +343,14 @@ router.put(
     saveDesignRoofSlabs
 );
 
-// Download design files
-router.get(
-    '/files/:fileId/download',
-    downloadDesignFile
-);
+// ==========================================
+// SYNCHRONIZE DESIGN ROOMS
+// ==========================================
 
-router.get('/plot-options', getPlotOptions);
-
-// Update existing rooms
-router.put(
-    '/designs/rooms/:roomId',
-    updateDesignRoom
-);
-
-// Update existing walls
-router.put(
-    '/designs/walls/:wallId',
-    updateDesignWall
-);
-
-// Update existing doors and windows
-router.put(
-    '/designs/openings/:openingId',
-    updateDesignOpening
-);
-
-// Remove room-wall relationships
-router.delete(
-    '/designs/rooms/:roomId/walls/:wallId',
-    unlinkRoomWall
-);
-
-// Delete existing doors and windows
-router.delete(
-    '/designs/openings/:openingId',
-    deleteDesignOpening
-);
-
-// Synchronize rooms for a specific design
 router.post(
     '/designs/:designId/synchronize-rooms',
     synchronizeDesignRooms
 );
 
-router.get('/designs/:designId/boq', getDesignBOQ);
-
-router.put('/designs/:designId/boq', saveDesignBOQBothFloors);
-
-// Keep the existing floor-specific route.
-router.put('/designs/:designId/boq/:floorNumber', saveDesignBOQ);
 
 module.exports = router;
