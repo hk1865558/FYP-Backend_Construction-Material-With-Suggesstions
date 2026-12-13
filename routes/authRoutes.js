@@ -7,7 +7,10 @@ const {
     registerVendor,
     registerArchitect,
     login,
-    changePassword
+    getMe,
+    changePassword,
+    requestPasswordReset,
+    resetPassword
 } = require('../controllers/authController');
 
 // Import authentication middleware from the correct file
@@ -31,15 +34,17 @@ router.post('/register/architect', registerArchitect);
 router.post('/login', login);
 
 // Get currently authenticated user
-router.get('/me', authenticateToken, (req, res) => {
-    res.status(200).json({
-        success: true,
-        user: req.user
-    });
-});
+router.get('/me', authenticateToken, getMe);
 
 // Change password for authenticated user
 router.put('/change-password', authenticateToken, changePassword);
+
+
+// Customer forgot-password request
+router.post('/forgot-password', requestPasswordReset);
+
+// Customer reset-password submission
+router.post('/reset-password', resetPassword);
 
 // Export router
 module.exports = router;

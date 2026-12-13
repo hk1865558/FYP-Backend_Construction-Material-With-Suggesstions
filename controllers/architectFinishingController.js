@@ -779,6 +779,8 @@ const saveFloorFinishing = async (req, res) => {
 
 
 const getFinishingBOQ = async (req, res) => {
+    const transaction = new sql.Transaction(await poolPromise);
+
     try {
         const designId = Number(req.params.designId);
 
@@ -801,7 +803,7 @@ const getFinishingBOQ = async (req, res) => {
         const pool = await poolPromise;
 
         // ======================================
-        // VERIFY DESIGN OWNERSHIP AND DRAFT STATUS
+        // VERIFY DESIGN OWNERSHIP
         // ======================================
 
         const ownership = await pool.request()
@@ -823,7 +825,7 @@ const getFinishingBOQ = async (req, res) => {
         }
 
         // ======================================
-        // ROOM FINISHING DATA
+        // LOAD ROOM FINISHING
         // ======================================
 
         const roomsResult = await pool.request()
@@ -832,6 +834,7 @@ const getFinishingBOQ = async (req, res) => {
                 SELECT
                     DF.FloorID,
                     DF.FloorNumber,
+                    DF.WallHeight,
 
                     DR.RoomID,
                     DR.RoomName,
@@ -840,7 +843,15 @@ const getFinishingBOQ = async (req, res) => {
 
                     RF.FlooringMaterial,
                     RF.SkirtingMaterial,
-                    RF.CeilingType
+                    RF.CeilingType,
+                    RF.WallPaint,
+                    RF.WallTileMaterial,
+                    RF.WallTileHeight,
+                    RF.PlasterRequired,
+                    RF.PlasterHeight,
+                    RF.DoorMaterial,
+                    RF.DoorPaint,
+                    RF.WindowMaterial
 
                 FROM dbo.DesignFloors DF
 
@@ -853,18 +864,13 @@ const getFinishingBOQ = async (req, res) => {
                     AND RF.RoomID = DR.RoomID
 
                 WHERE DF.DesignID = @DesignID
+                  AND DF.FloorNumber IN (0, 1)
 
                 ORDER BY DF.FloorNumber, DR.RoomID;
             `);
 
         // ======================================
-        // WALL DATA
-        //
-        // Wall paint:
-        // Calculated per room-side using SharedLength.
-        //
-        // Plaster:
-        // Calculated per physical wall using DW.Length.
+        // LOAD WALL DATA
         // ======================================
 
         const wallsResult = await pool.request()
@@ -880,9 +886,10 @@ const getFinishingBOQ = async (req, res) => {
 
                     DRW.RoomID,
                     DRW.SharedLength,
-                    DRW.IsOpen,
 
                     RF.WallPaint,
+                    RF.WallTileMaterial,
+                    RF.WallTileHeight,
                     RF.PlasterRequired,
                     RF.PlasterHeight,
 
@@ -906,11 +913,12 @@ const getFinishingBOQ = async (req, res) => {
                 LEFT JOIN dbo.DesignOpenings DO
                     ON DO.WallID = DW.WallID
 
-                WHERE DF.DesignID = @DesignID;
+                WHERE DF.DesignID = @DesignID
+                  AND DF.FloorNumber IN (0, 1);
             `);
 
         // ======================================
-        // DOORS AND WINDOWS
+        // LOAD OPENINGS
         // ======================================
 
         const openingsResult = await pool.request()
@@ -919,8 +927,6 @@ const getFinishingBOQ = async (req, res) => {
                 SELECT DISTINCT
                     DF.FloorID,
                     DF.FloorNumber,
-
-                    DRW.RoomID,
 
                     DO.OpeningID,
                     DO.OpeningType,
@@ -948,12 +954,105 @@ const getFinishingBOQ = async (req, res) => {
                     AND RF.DesignID = DF.DesignID
 
                 WHERE DF.DesignID = @DesignID
-
-                ORDER BY DO.OpeningID, DRW.RoomID;
+                  AND DF.FloorNumber IN (0, 1);
             `);
 
         // ======================================
-        // AGGREGATE QUANTITIES
+        // LOAD BATHROOM / KITCHEN FITTINGS
+        // ======================================
+
+        const fittingsResult = await pool.request()
+            .input('DesignID', sql.Int, designId)
+            .query(`
+                SELECT
+                    DF.FloorID,
+                    DF.FloorNumber,
+                    DR.RoomID,
+
+                    BKF.ToiletQuantity,
+                    BKF.ToiletType,
+
+                    BKF.WashBasinQuantity,
+                    BKF.WashBasinType,
+
+                    BKF.ShowerQuantity,
+                    BKF.ShowerType,
+
+                    BKF.HandBidetQuantity,
+                    BKF.HandBidetType,
+
+                    BKF.BathroomTapsQuantity,
+                    BKF.BathroomTapsType,
+
+                    BKF.KitchenSinkQuantity,
+                    BKF.KitchenSinkType,
+
+                    BKF.KitchenPlatformLength,
+                    BKF.KitchenPlatformMaterial,
+
+                    BKF.CabinetBaseLength,
+                    BKF.CabinetWallLength,
+                    BKF.CabinetMaterial,
+                    BKF.CabinetFinish,
+
+                    BKF.KitchenTapsQuantity,
+                    BKF.KitchenTapsType
+
+                FROM dbo.DesignFloors DF
+
+                INNER JOIN dbo.DesignRooms DR
+                    ON DR.FloorID = DF.FloorID
+
+                LEFT JOIN dbo.DesignRoomBathroomKitchenFittings BKF
+                    ON BKF.DesignID = DF.DesignID
+                    AND BKF.FloorID = DF.FloorID
+                    AND BKF.RoomID = DR.RoomID
+
+                WHERE DF.DesignID = @DesignID
+                  AND DF.FloorNumber IN (0, 1)
+
+                ORDER BY DF.FloorNumber, DR.RoomID;
+            `);
+
+        // ======================================
+        // LOAD ELECTRICAL FITTINGS
+        // ======================================
+
+        const electricalResult = await pool.request()
+            .input('DesignID', sql.Int, designId)
+            .query(`
+                SELECT
+                    DF.FloorID,
+                    DF.FloorNumber,
+                    DR.RoomID,
+
+                    EF.Lights,
+                    EF.Fans,
+                    EF.Switches,
+                    EF.Sockets,
+                    EF.ExhaustFans,
+                    EF.LightType,
+                    EF.LightWire,
+                    EF.SocketWire
+
+                FROM dbo.DesignFloors DF
+
+                INNER JOIN dbo.DesignRooms DR
+                    ON DR.FloorID = DF.FloorID
+
+                LEFT JOIN dbo.DesignRoomElectricalFittings EF
+                    ON EF.DesignID = DF.DesignID
+                    AND EF.FloorID = DF.FloorID
+                    AND EF.RoomID = DR.RoomID
+
+                WHERE DF.DesignID = @DesignID
+                  AND DF.FloorNumber IN (0, 1)
+
+                ORDER BY DF.FloorNumber, DR.RoomID;
+            `);
+
+        // ======================================
+        // AGGREGATE BOQ
         // ======================================
 
         const aggregate = new Map();
@@ -966,10 +1065,13 @@ const getFinishingBOQ = async (req, res) => {
             quantity,
             unit
         ) => {
+            const cleanMaterial =
+                String(material || '').trim();
+
             if (
-                !material ||
-                !Number.isFinite(quantity) ||
-                quantity <= 0
+                !cleanMaterial ||
+                !Number.isFinite(Number(quantity)) ||
+                Number(quantity) <= 0
             ) {
                 return;
             }
@@ -977,7 +1079,7 @@ const getFinishingBOQ = async (req, res) => {
             const key = [
                 floorId,
                 category,
-                material,
+                cleanMaterial,
                 unit
             ].join('|');
 
@@ -985,12 +1087,12 @@ const getFinishingBOQ = async (req, res) => {
                 floorId,
                 floorNumber,
                 category,
-                material,
+                material: cleanMaterial,
                 quantity: 0,
                 unit
             };
 
-            current.quantity += quantity;
+            current.quantity += Number(quantity);
 
             aggregate.set(key, current);
         };
@@ -1036,59 +1138,93 @@ const getFinishingBOQ = async (req, res) => {
                 perimeter,
                 'linear ft'
             );
+
+            // Wall tile area is calculated from room perimeter.
+            if (Number(room.WallTileHeight) > 0) {
+                add(
+                    room.FloorID,
+                    room.FloorNumber,
+                    'Wall Tiles',
+                    room.WallTileMaterial,
+                    perimeter * Number(room.WallTileHeight),
+                    'sq ft'
+                );
+            }
         }
 
         // ======================================
-        // WALL PAINT
-        //
-        // Each room-side is calculated separately.
-        // SharedLength is preferred over physical length.
-        // Opening areas are subtracted from each room-side.
+        // WALL PAINT AND PLASTER
         // ======================================
 
         const paintWallGroups = new Map();
+        const plasterWallGroups = new Map();
 
         for (const row of wallsResult.recordset) {
-            if (
-                !row.WallPaint ||
-                row.RoomID == null
-            ) {
-                continue;
-            }
-
-            const key = [
-                row.FloorID,
-                row.WallID,
-                row.RoomID,
-                row.WallPaint
-            ].join('|');
-
             const sharedLength = Number(row.SharedLength);
 
             const wallLength =
-                Number.isFinite(sharedLength) && sharedLength > 0
+                sharedLength > 0
                     ? sharedLength
                     : Number(row.Length) || 0;
 
-            const current = paintWallGroups.get(key) || {
-                floorId: row.FloorID,
-                floorNumber: row.FloorNumber,
-                material: row.WallPaint,
-                length: wallLength,
-                height: Number(row.WallHeight) || 0,
-                openings: new Map()
-            };
+            // Wall paint: each room-side.
+            if (row.WallPaint && row.RoomID != null) {
+                const key = [
+                    row.FloorID,
+                    row.WallID,
+                    row.RoomID,
+                    row.WallPaint
+                ].join('|');
 
-            // Deduplicate openings on this room-wall pair.
-            if (row.OpeningID != null) {
-                current.openings.set(
-                    row.OpeningID,
-                    (Number(row.OpeningWidth) || 0) *
-                    (Number(row.OpeningHeight) || 0)
-                );
+                const current = paintWallGroups.get(key) || {
+                    floorId: row.FloorID,
+                    floorNumber: row.FloorNumber,
+                    material: row.WallPaint,
+                    length: wallLength,
+                    height: Number(row.WallHeight) || 0,
+                    openings: new Map()
+                };
+
+                if (row.OpeningID != null) {
+                    current.openings.set(
+                        row.OpeningID,
+                        (Number(row.OpeningWidth) || 0) *
+                        (Number(row.OpeningHeight) || 0)
+                    );
+                }
+
+                paintWallGroups.set(key, current);
             }
 
-            paintWallGroups.set(key, current);
+            // Wall plaster: physical wall.
+            if (row.PlasterRequired) {
+                const key = `${row.FloorID}:${row.WallID}`;
+
+                const current = plasterWallGroups.get(key) || {
+                    floorId: row.FloorID,
+                    floorNumber: row.FloorNumber,
+                    length: Number(row.Length) || 0,
+                    height: 0,
+                    openings: new Map()
+                };
+
+                current.height = Math.max(
+                    current.height,
+                    Number(row.PlasterHeight) > 0
+                        ? Number(row.PlasterHeight)
+                        : Number(row.WallHeight) || 0
+                );
+
+                if (row.OpeningID != null) {
+                    current.openings.set(
+                        row.OpeningID,
+                        (Number(row.OpeningWidth) || 0) *
+                        (Number(row.OpeningHeight) || 0)
+                    );
+                }
+
+                plasterWallGroups.set(key, current);
+            }
         }
 
         for (const wall of paintWallGroups.values()) {
@@ -1100,11 +1236,9 @@ const getFinishingBOQ = async (req, res) => {
                 ...wall.openings.values()
             ].reduce((total, area) => total + area, 0);
 
-            const grossArea = wall.length * wall.height;
-
             const netArea = Math.max(
                 0,
-                grossArea - openingArea
+                wall.length * wall.height - openingArea
             );
 
             add(
@@ -1117,51 +1251,6 @@ const getFinishingBOQ = async (req, res) => {
             );
         }
 
-        // ======================================
-        // PLASTER
-        //
-        // Deduplicate physical walls.
-        // Uses DesignWalls.Length, not SharedLength.
-        // ======================================
-
-        const plasterWallGroups = new Map();
-
-        for (const row of wallsResult.recordset) {
-            if (!row.PlasterRequired) {
-                continue;
-            }
-
-            const key = `${row.FloorID}:${row.WallID}`;
-
-            const current = plasterWallGroups.get(key) || {
-                floorId: row.FloorID,
-                floorNumber: row.FloorNumber,
-                length: Number(row.Length) || 0,
-                height: 0,
-                openings: new Map()
-            };
-
-            const effectiveHeight =
-                Number(row.PlasterHeight) > 0
-                    ? Number(row.PlasterHeight)
-                    : Number(row.WallHeight) || 0;
-
-            current.height = Math.max(
-                current.height,
-                effectiveHeight
-            );
-
-            if (row.OpeningID != null) {
-                current.openings.set(
-                    row.OpeningID,
-                    (Number(row.OpeningWidth) || 0) *
-                    (Number(row.OpeningHeight) || 0)
-                );
-            }
-
-            plasterWallGroups.set(key, current);
-        }
-
         for (const wall of plasterWallGroups.values()) {
             if (!(wall.length > 0 && wall.height > 0)) {
                 continue;
@@ -1171,11 +1260,9 @@ const getFinishingBOQ = async (req, res) => {
                 ...wall.openings.values()
             ].reduce((total, area) => total + area, 0);
 
-            const grossArea = wall.length * wall.height;
-
             const netArea = Math.max(
                 0,
-                grossArea - openingArea
+                wall.length * wall.height - openingArea
             );
 
             add(
@@ -1190,8 +1277,6 @@ const getFinishingBOQ = async (req, res) => {
 
         // ======================================
         // DOORS AND WINDOWS
-        //
-        // Each physical opening is counted once.
         // ======================================
 
         const openingGroups = new Map();
@@ -1214,27 +1299,18 @@ const getFinishingBOQ = async (req, res) => {
                 };
 
             if (opening.DoorMaterial) {
-                current.doorMaterials.add(
-                    opening.DoorMaterial
-                );
+                current.doorMaterials.add(opening.DoorMaterial);
             }
 
             if (opening.WindowMaterial) {
-                current.windowMaterials.add(
-                    opening.WindowMaterial
-                );
+                current.windowMaterials.add(opening.WindowMaterial);
             }
 
             if (opening.DoorPaint) {
-                current.doorPaints.add(
-                    opening.DoorPaint
-                );
+                current.doorPaints.add(opening.DoorPaint);
             }
 
-            openingGroups.set(
-                opening.OpeningID,
-                current
-            );
+            openingGroups.set(opening.OpeningID, current);
         }
 
         for (const opening of openingGroups.values()) {
@@ -1253,9 +1329,7 @@ const getFinishingBOQ = async (req, res) => {
                 ? opening.doorMaterials
                 : opening.windowMaterials;
 
-            const category = isDoor
-                ? 'Doors'
-                : 'Windows';
+            const category = isDoor ? 'Doors' : 'Windows';
 
             for (const material of materials) {
                 add(
@@ -1277,24 +1351,14 @@ const getFinishingBOQ = async (req, res) => {
                 );
             }
 
-            // ----------------------------------
-            // DOOR PAINT
-            // Width x height x 2 faces.
-            // ----------------------------------
-
             if (isDoor) {
-                const doorArea =
-                    opening.width *
-                    opening.height *
-                    2;
-
                 for (const paint of opening.doorPaints) {
                     add(
                         opening.floorId,
                         opening.floorNumber,
                         'Door Paint',
                         paint,
-                        doorArea,
+                        opening.width * opening.height * 2,
                         'sq ft'
                     );
                 }
@@ -1302,21 +1366,171 @@ const getFinishingBOQ = async (req, res) => {
         }
 
         // ======================================
-        // PREPARE BOQ ITEMS
+        // BATHROOM AND KITCHEN FITTINGS
         // ======================================
 
-        const items = [...aggregate.values()].map(item => ({
-            ...item,
-            quantity: Number(item.quantity.toFixed(3))
-        }));
+        const fittingFields = [
+            {
+                quantityField: 'ToiletQuantity',
+                typeField: 'ToiletType',
+                category: 'Bathroom Fittings',
+                defaultMaterial: 'Toilet'
+            },
+            {
+                quantityField: 'WashBasinQuantity',
+                typeField: 'WashBasinType',
+                category: 'Bathroom Fittings',
+                defaultMaterial: 'Wash Basin'
+            },
+            {
+                quantityField: 'ShowerQuantity',
+                typeField: 'ShowerType',
+                category: 'Bathroom Fittings',
+                defaultMaterial: 'Shower'
+            },
+            {
+                quantityField: 'HandBidetQuantity',
+                typeField: 'HandBidetType',
+                category: 'Bathroom Fittings',
+                defaultMaterial: 'Hand Bidet'
+            },
+            {
+                quantityField: 'BathroomTapsQuantity',
+                typeField: 'BathroomTapsType',
+                category: 'Bathroom Fittings',
+                defaultMaterial: 'Bathroom Tap'
+            },
+            {
+                quantityField: 'KitchenSinkQuantity',
+                typeField: 'KitchenSinkType',
+                category: 'Kitchen Fittings',
+                defaultMaterial: 'Kitchen Sink'
+            },
+            {
+                quantityField: 'KitchenTapsQuantity',
+                typeField: 'KitchenTapsType',
+                category: 'Kitchen Fittings',
+                defaultMaterial: 'Kitchen Tap'
+            }
+        ];
+
+        for (const row of fittingsResult.recordset) {
+            for (const field of fittingFields) {
+                const quantity = Number(row[field.quantityField]) || 0;
+
+                const selectedType = row[field.typeField];
+
+                add(
+                    row.FloorID,
+                    row.FloorNumber,
+                    field.category,
+                    selectedType || field.defaultMaterial,
+                    quantity,
+                    'pcs'
+                );
+            }
+
+            add(
+                row.FloorID,
+                row.FloorNumber,
+                'Kitchen Platform',
+                row.KitchenPlatformMaterial || 'Kitchen Platform',
+                Number(row.KitchenPlatformLength) || 0,
+                'linear ft'
+            );
+
+            const cabinetMaterial = row.CabinetMaterial
+                ? `${row.CabinetMaterial}${row.CabinetFinish ? ` - ${row.CabinetFinish}` : ''}`
+                : 'Cabinet';
+
+            add(
+                row.FloorID,
+                row.FloorNumber,
+                'Base Cabinets',
+                cabinetMaterial,
+                Number(row.CabinetBaseLength) || 0,
+                'linear ft'
+            );
+
+            add(
+                row.FloorID,
+                row.FloorNumber,
+                'Wall Cabinets',
+                cabinetMaterial,
+                Number(row.CabinetWallLength) || 0,
+                'linear ft'
+            );
+        }
 
         // ======================================
-        // SAVE FINISHING BOQ
-        // Separate from House Construction BOQ.
-        // No SQL transactions.
+        // ELECTRICAL FITTINGS
         // ======================================
 
-        await pool.request()
+        for (const row of electricalResult.recordset) {
+            add(
+                row.FloorID,
+                row.FloorNumber,
+                'Electrical Fittings',
+                row.LightType || 'Lights',
+                Number(row.Lights) || 0,
+                'pcs'
+            );
+
+            add(
+                row.FloorID,
+                row.FloorNumber,
+                'Electrical Fittings',
+                'Fans',
+                Number(row.Fans) || 0,
+                'pcs'
+            );
+
+            add(
+                row.FloorID,
+                row.FloorNumber,
+                'Electrical Fittings',
+                'Switches',
+                Number(row.Switches) || 0,
+                'pcs'
+            );
+
+            add(
+                row.FloorID,
+                row.FloorNumber,
+                'Electrical Fittings',
+                'Sockets',
+                Number(row.Sockets) || 0,
+                'pcs'
+            );
+
+            add(
+                row.FloorID,
+                row.FloorNumber,
+                'Electrical Fittings',
+                'Exhaust Fans',
+                Number(row.ExhaustFans) || 0,
+                'pcs'
+            );
+        }
+
+        // ======================================
+        // PREPARE ITEMS
+        // ======================================
+
+        const items = [...aggregate.values()]
+            .map(item => ({
+                ...item,
+                quantity: Number(item.quantity.toFixed(3))
+            }))
+            .filter(item => item.quantity > 0);
+
+        // ======================================
+        // SAVE BOQ IN A TRANSACTION
+        // ======================================
+
+        await transaction.begin();
+
+        await new sql.Request(transaction)
             .input('DesignID', sql.Int, designId)
             .query(`
                 DELETE FROM dbo.DesignFinishingBOQItems
@@ -1324,29 +1538,13 @@ const getFinishingBOQ = async (req, res) => {
             `);
 
         for (const item of items) {
-            await pool.request()
+            await new sql.Request(transaction)
                 .input('DesignID', sql.Int, designId)
                 .input('FloorID', sql.Int, item.floorId)
-                .input(
-                    'MaterialName',
-                    sql.NVarChar(120),
-                    item.material
-                )
-                .input(
-                    'WorkCategory',
-                    sql.NVarChar(60),
-                    item.category
-                )
-                .input(
-                    'RequiredQuantity',
-                    sql.Decimal(14, 3),
-                    item.quantity
-                )
-                .input(
-                    'Unit',
-                    sql.NVarChar(30),
-                    item.unit
-                )
+                .input('MaterialName', sql.NVarChar(120), item.material)
+                .input('WorkCategory', sql.NVarChar(60), item.category)
+                .input('RequiredQuantity', sql.Decimal(14, 3), item.quantity)
+                .input('Unit', sql.NVarChar(30), item.unit)
                 .query(`
                     INSERT INTO dbo.DesignFinishingBOQItems (
                         DesignID,
@@ -1367,15 +1565,29 @@ const getFinishingBOQ = async (req, res) => {
                 `);
         }
 
+        await transaction.commit();
+
+        // ======================================
+        // RESPONSE
+        // ======================================
+
         return res.status(200).json({
             success: true,
             designId,
             items,
             note:
-                'Measured quantities are calculated from saved room and wall data. Wall paint uses SharedLength when available and excludes opening areas. Plaster is calculated per physical wall. Door paint includes both door faces. Material coverage, coats and wastage are not applied.'
+                'Finishing quantities include room finishes, wall finishes, doors, windows, bathroom and kitchen fittings, cabinets and electrical fittings. Flooring, ceiling, wall paint, plaster and wall tiles are measured in square feet; skirting, platforms and cabinets are measured in linear feet; fittings are counted in pieces. Wire lengths are not calculated because the saved wire fields contain selections, not measured lengths. No material coverage, coats or wastage are applied.'
         });
 
     } catch (error) {
+        try {
+            if (transaction._aborted !== true) {
+                await transaction.rollback();
+            }
+        } catch (rollbackError) {
+            console.error('Finishing BOQ rollback error:', rollbackError);
+        }
+
         console.error('Get finishing BOQ error:', error);
 
         return res.status(500).json({
@@ -1385,6 +1597,7 @@ const getFinishingBOQ = async (req, res) => {
         });
     }
 };
+
 
 
 
